@@ -1,0 +1,262 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  DOCENTE
+  ALUMNO
+  STAFF
+}
+
+enum EnrollmentStatus {
+  PENDING
+  IN_REVIEW
+  APPROVED
+  REJECTED
+  WAITLISTED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  IN_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum WorkshopVisibility {
+  PUBLIC
+  HIDDEN
+}
+
+enum PaymentMethod {
+  TRANSFER
+  DEPOSIT
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  EXPIRED
+}
+
+model User {
+  id                  String             @id @default(uuid())
+  email               String             @unique
+  passwordHash        String
+  firstName           String
+  lastName            String
+  carnet              String?            @unique
+  career              String?
+  cycle               String?
+  role                Role               @default(ALUMNO)
+  isActive            Boolean            @default(true)
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  verification        EmailVerification?
+  refreshTokens       RefreshToken[]
+  instructorWorkshops Workshop[]         @relation("WorkshopInstructor")
+  paymentsReviewed    Payment[]          @relation("PaymentVerifier")
+  enrollments         Enrollment[]
+  auditLogs           AuditLog[]
+  teacherProfile      Teacher?
+  waitlistEntries     WaitlistEntry[]
+  notifications       Notification[]
+  attendanceChecks    Attendance[]       @relation("AttendanceChecker")
+  generatedQrCodes    QrCode[]           @relation("QrCodeGenerator")
+  fileUploads         FileUpload[]
+}
+
+model EmailVerification {
+  id        String             @id @default(uuid())
+  userId    String             @unique
+  code      String
+  expiresAt DateTime
+  status    VerificationStatus @default(PENDING)
+  createdAt DateTime           @default(now())
+  user      User               @relation(fields: [userId], references: [id])
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id])
+}
+
+model Teacher {
+  id        String     @id @default(uuid())
+  userId    String     @unique
+  bio       String?
+  expertise String?
+  phone     String?
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  user      User       @relation(fields: [userId], references: [id])
+  workshops Workshop[] @relation("WorkshopTeacher")
+}
+
+model Workshop {
+  id           String             @id @default(uuid())
+  code         String             @unique
+  title        String
+  description  String
+  topics       String
+  modality     String
+  location     String?
+  cost         Decimal            @db.Decimal(10, 2)
+  capacity     Int
+  visibility   WorkshopVisibility @default(PUBLIC)
+  publishedAt  DateTime?
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+  teacherId    String?
+  instructorId String?
+  sessions     WorkshopSession[]
+  enrollments  Enrollment[]
+  waitlist     WaitlistEntry[]
+  payments     Payment[]
+  qrCodes      QrCode[]           @relation("WorkshopQrCodes")
+  teacher      Teacher?           @relation("WorkshopTeacher", fields: [teacherId], references: [id])
+  instructor   User?              @relation("WorkshopInstructor", fields: [instructorId], references: [id])
+}
+
+model WorkshopSession {
+  id         String       @id @default(uuid())
+  workshopId String
+  title      String
+  startTime  DateTime
+  endTime    DateTime
+  location   String?
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+  workshop   Workshop     @relation(fields: [workshopId], references: [id])
+  attendance Attendance[]
+}
+
+model Enrollment {
+  id              String           @id @default(uuid())
+  trackingCode    String           @unique
+  userId          String
+  workshopId      String
+  status          EnrollmentStatus @default(PENDING)
+  enrolledAt      DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  cancelledByUser Boolean          @default(false)
+  payment         Payment?
+  attendance      Attendance[]
+  qrCode          QrCode?
+  user            User             @relation(fields: [userId], references: [id])
+  workshop        Workshop         @relation(fields: [workshopId], references: [id])
+
+  @@unique([userId, workshopId])
+}
+
+model Payment {
+  id                String        @id @default(uuid())
+  enrollmentId      String        @unique
+  workshopId        String
+  method            PaymentMethod
+  bank              String
+  authorizationCode String        @unique
+  amount            Decimal       @db.Decimal(10, 2)
+  receiptUrl        String
+  status            PaymentStatus @default(PENDING)
+  submittedAt       DateTime      @default(now())
+  reviewedAt        DateTime?
+  reviewedById      String?
+  rejectionReason   String?
+  enrollment        Enrollment    @relation(fields: [enrollmentId], references: [id])
+  workshop          Workshop      @relation(fields: [workshopId], references: [id])
+  reviewedBy        User?         @relation("PaymentVerifier", fields: [reviewedById], references: [id])
+}
+
+model WaitlistEntry {
+  id         String   @id @default(uuid())
+  workshopId String
+  userId     String
+  position   Int
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id])
+  workshop   Workshop @relation(fields: [workshopId], references: [id])
+
+  @@unique([workshopId, userId])
+  @@unique([workshopId, position])
+}
+
+model Notification {
+  id       String   @id @default(uuid())
+  userId   String
+  type     String
+  title    String
+  message  String
+  sentAt   DateTime @default(now())
+  metadata Json?
+  user     User     @relation(fields: [userId], references: [id])
+}
+
+model QrCode {
+  id            String     @id @default(uuid())
+  enrollmentId  String     @unique
+  workshopId    String
+  code          String     @unique
+  expiresAt     DateTime
+  usedAt        DateTime?
+  generatedAt   DateTime   @default(now())
+  generatedById String?
+  enrollment    Enrollment @relation(fields: [enrollmentId], references: [id])
+  workshop      Workshop   @relation("WorkshopQrCodes", fields: [workshopId], references: [id])
+  generatedBy   User?      @relation("QrCodeGenerator", fields: [generatedById], references: [id])
+  attendance    Attendance? @relation("QrCodeAttendance")
+}
+
+model Attendance {
+  id            String           @id @default(uuid())
+  enrollmentId  String
+  sessionId     String
+  qrCodeId      String?          @unique
+  status        AttendanceStatus @default(PRESENT)
+  checkedInAt   DateTime         @default(now())
+  checkedInById String?
+  enrollment    Enrollment       @relation(fields: [enrollmentId], references: [id])
+  session       WorkshopSession  @relation(fields: [sessionId], references: [id])
+  qrCode        QrCode?          @relation("QrCodeAttendance", fields: [qrCodeId], references: [id])
+  checkedInBy   User?            @relation("AttendanceChecker", fields: [checkedInById], references: [id])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String
+  action    String
+  entity    String
+  entityId  String
+  metadata  Json?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id])
+}
+
+model FileUpload {
+  id         String   @id @default(uuid())
+  filename   String
+  path       String
+  mimeType   String
+  size       Int
+  uploadedBy String
+  createdAt  DateTime @default(now())
+  uploader   User     @relation(fields: [uploadedBy], references: [id])
+}
